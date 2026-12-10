@@ -1,0 +1,31 @@
+# Python & virtualenvs
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+*.so
+.mypy_cache/
+.pytest_cache/
+
+# Data & large binaries (keep only the video list CSV)
+data/*
+!data/video_list.csv
+
+*.mp4
+*.mkv
+*.webm
+*.ply
+*.npz
+*.npy
+*.pth
+*.pt
+*.ckpt
+*.tar
+*.zip
+*.log
+
+# OS / editors
+.DS_Store
+*.swp
+.vscode/
+.idea/

@@ -1,0 +1,10 @@
+yt-dlp
+opencv-python
+numpy
+scipy
+matplotlib
+plyfile
+imageio-ffmpeg
+torch
+torchvision
+mujoco

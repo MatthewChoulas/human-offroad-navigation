@@ -1,0 +1,47 @@
+--- a/hiking_main.py
++++ b/hiking_main.py
+@@ -233,6 +233,7 @@
+     fps_timer = time.time()
+ 
+     frames = []
++    frame_records = {}
+ 
+     while True:
+         mode = states.get_mode()
+@@ -278,12 +279,18 @@
+             continue
+ 
+         if mode == Mode.TRACKING:
++            reference = len(keyframes) - 1
++            reference_pose = lietorch.Sim3(keyframes.T_WC[reference].clone())
+             add_new_kf, match_info, try_reloc = tracker.track(frame)
++            if not try_reloc:
++                relative = reference_pose.inv() * frame.T_WC
++                frame_records[i] = (reference, relative.data.detach().clone())
+             if try_reloc:
+                 states.set_mode(Mode.RELOC)
+             states.set_frame(frame)
+ 
+         elif mode == Mode.RELOC:
++            add_new_kf = False
+             X, C = mast3r_inference_mono(model, frame)
+             frame.update_pointmap(X, C)
+             states.set_frame(frame)
+@@ -315,6 +322,17 @@
+ 
+     if dataset.save_results:
+         save_dir, seq_name = eval.prepare_savedir(args, dataset)
++        final_keys = {int(keyframes.dataset_idx[k]): k for k in range(len(keyframes))}
++        with (save_dir / "all-frame-poses.txt").open("w") as stream:
++            for idx, stamp in enumerate(dataset.timestamps[:len(dataset)]):
++                values = [float("nan")] * 7
++                if idx in final_keys:
++                    values = keyframes.T_WC[final_keys[idx], 0, :7].tolist()
++                elif idx in frame_records:
++                    k, delta = frame_records[idx]
++                    pose = lietorch.Sim3(keyframes.T_WC[k]) * lietorch.Sim3(delta)
++                    values = pose.data.reshape(-1)[:7].tolist()
++                print(stamp, *values, file=stream)
+         eval.save_traj(save_dir, f"{seq_name}.txt", dataset.timestamps, keyframes)
+         eval.save_reconstruction(
+             save_dir,

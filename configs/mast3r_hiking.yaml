@@ -1,0 +1,11 @@
+inherit: /tmp/hiking-mast3r-slam/config/base.yaml
+single_thread: True
+keyframe_buffer: 128
+dataset:
+  subsample: 3
+  img_downsample: 2
+tracking:
+  max_iters: 20
+local_opt:
+  window_size: 12
+  max_iters: 5
