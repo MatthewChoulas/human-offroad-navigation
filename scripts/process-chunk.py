@@ -10,6 +10,7 @@
 """
 import argparse
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -145,7 +146,8 @@ def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     fps = float(manifest.get("out_fps", 10.0))
     src_mp4 = args.video_dir / ch["mp4_relpath"]
-    mp4_in = undistort_chunk_if_needed(src_mp4, args.video_dir / "clips_rect" / f"{cname}.mp4", cal, device, fps=fps)
+    rect_tmp = Path(os.environ.get("TMPDIR", "/tmp")) / f"rect_{cname}_{os.getpid()}.mp4"
+    mp4_in = undistort_chunk_if_needed(src_mp4, rect_tmp, cal, device, fps=fps)
 
     # 1. GeoCalib per-chunk gravity (on rectified pinhole video)
     print(f"[{cname}] Stage 1/4: GeoCalib gravity...", flush=True)
@@ -290,6 +292,8 @@ Path("{qc_path}").write_text(json.dumps(qc, indent=2))
 print(json.dumps(qc, indent=2), flush=True)
 """
     subprocess.run([str(vipe_dir / ".venv/bin/python"), "-c", helper], check=True)
+    if mp4_in != src_mp4 and mp4_in.exists():
+        mp4_in.unlink()
     print(f"[{cname}] Completed in {time.time()-t_start:.1f}s -> {qc_path}", flush=True)
 
 
