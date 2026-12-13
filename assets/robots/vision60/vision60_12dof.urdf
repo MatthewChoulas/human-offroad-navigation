@@ -1,0 +1,161 @@
+<?xml version="1.0"?>
+<!-- Ghost Robotics Vision 60 Q-UGV (12-DOF serial quadruped: 0.95 x 0.46 x 0.18 m body, ~48 kg, 0.32 m femur/tibia) -->
+<robot name="ghost_vision60">
+  <material name="tan"><color rgba="0.58 0.52 0.40 1.0"/></material>
+  <material name="charcoal"><color rgba="0.18 0.18 0.20 1.0"/></material>
+  <material name="rubber"><color rgba="0.08 0.08 0.08 1.0"/></material>
+
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="30.0"/>
+      <inertia ixx="0.65" ixy="0" ixz="0" iyy="2.20" iyz="0" izz="2.45"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><box size="0.88 0.30 0.17"/></geometry>
+      <material name="tan"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><box size="0.88 0.30 0.17"/></geometry>
+    </collision>
+  </link>
+
+  <!-- Macro-expanded 4 identical 3-DOF legs: FL (+x,+y), FR (+x,-y), RL (-x,+y), RR (-x,-y) -->
+  <!-- FRONT LEFT -->
+  <link name="FL_hip">
+    <inertial><origin xyz="0 0 0"/><mass value="1.8"/><inertia ixx="0.006" ixy="0" ixz="0" iyy="0.006" iyz="0" izz="0.006"/></inertial>
+    <visual><origin xyz="0 0.04 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.065" length="0.09"/></geometry><material name="charcoal"/></visual>
+    <collision><origin xyz="0 0.04 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.065" length="0.09"/></geometry></collision>
+  </link>
+  <joint name="FL_hip_joint" type="revolute">
+    <parent link="base_link"/><child link="FL_hip"/>
+    <origin xyz="0.33 0.155 0" rpy="0 0 0"/><axis xyz="1 0 0"/>
+    <limit lower="-0.65" upper="0.65" effort="160" velocity="18"/>
+  </joint>
+  <link name="FL_thigh">
+    <inertial><origin xyz="0 0 -0.16"/><mass value="2.0"/><inertia ixx="0.022" ixy="0" ixz="0" iyy="0.022" iyz="0" izz="0.004"/></inertial>
+    <visual><origin xyz="0 0 -0.16"/><geometry><box size="0.065 0.055 0.32"/></geometry><material name="charcoal"/></visual>
+    <collision><origin xyz="0 0 -0.16"/><geometry><box size="0.065 0.055 0.32"/></geometry></collision>
+  </link>
+  <joint name="FL_thigh_joint" type="revolute">
+    <parent link="FL_hip"/><child link="FL_thigh"/>
+    <origin xyz="0 0.085 0" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-1.5" upper="2.2" effort="160" velocity="18"/>
+  </joint>
+  <link name="FL_calf">
+    <inertial><origin xyz="0 0 -0.16"/><mass value="0.7"/><inertia ixx="0.008" ixy="0" ixz="0" iyy="0.008" iyz="0" izz="0.001"/></inertial>
+    <visual><origin xyz="0 0 -0.16"/><geometry><cylinder radius="0.022" length="0.32"/></geometry><material name="tan"/></visual>
+    <collision><origin xyz="0 0 -0.16"/><geometry><cylinder radius="0.022" length="0.32"/></geometry></collision>
+    <visual><origin xyz="0 0 -0.32"/><geometry><sphere radius="0.035"/></geometry><material name="rubber"/></visual>
+    <collision><origin xyz="0 0 -0.32"/><geometry><sphere radius="0.035"/></geometry></collision>
+  </link>
+  <joint name="FL_calf_joint" type="revolute">
+    <parent link="FL_thigh"/><child link="FL_calf"/>
+    <origin xyz="0 0 -0.32" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-2.6" upper="-0.5" effort="160" velocity="18"/>
+  </joint>
+
+  <!-- FRONT RIGHT -->
+  <link name="FR_hip">
+    <inertial><origin xyz="0 0 0"/><mass value="1.8"/><inertia ixx="0.006" ixy="0" ixz="0" iyy="0.006" iyz="0" izz="0.006"/></inertial>
+    <visual><origin xyz="0 -0.04 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.065" length="0.09"/></geometry><material name="charcoal"/></visual>
+    <collision><origin xyz="0 -0.04 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.065" length="0.09"/></geometry></collision>
+  </link>
+  <joint name="FR_hip_joint" type="revolute">
+    <parent link="base_link"/><child link="FR_hip"/>
+    <origin xyz="0.33 -0.155 0" rpy="0 0 0"/><axis xyz="1 0 0"/>
+    <limit lower="-0.65" upper="0.65" effort="160" velocity="18"/>
+  </joint>
+  <link name="FR_thigh">
+    <inertial><origin xyz="0 0 -0.16"/><mass value="2.0"/><inertia ixx="0.022" ixy="0" ixz="0" iyy="0.022" iyz="0" izz="0.004"/></inertial>
+    <visual><origin xyz="0 0 -0.16"/><geometry><box size="0.065 0.055 0.32"/></geometry><material name="charcoal"/></visual>
+    <collision><origin xyz="0 0 -0.16"/><geometry><box size="0.065 0.055 0.32"/></geometry></collision>
+  </link>
+  <joint name="FR_thigh_joint" type="revolute">
+    <parent link="FR_hip"/><child link="FR_thigh"/>
+    <origin xyz="0 -0.085 0" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-1.5" upper="2.2" effort="160" velocity="18"/>
+  </joint>
+  <link name="FR_calf">
+    <inertial><origin xyz="0 0 -0.16"/><mass value="0.7"/><inertia ixx="0.008" ixy="0" ixz="0" iyy="0.008" iyz="0" izz="0.001"/></inertial>
+    <visual><origin xyz="0 0 -0.16"/><geometry><cylinder radius="0.022" length="0.32"/></geometry><material name="tan"/></visual>
+    <collision><origin xyz="0 0 -0.16"/><geometry><cylinder radius="0.022" length="0.32"/></geometry></collision>
+    <visual><origin xyz="0 0 -0.32"/><geometry><sphere radius="0.035"/></geometry><material name="rubber"/></visual>
+    <collision><origin xyz="0 0 -0.32"/><geometry><sphere radius="0.035"/></geometry></collision>
+  </link>
+  <joint name="FR_calf_joint" type="revolute">
+    <parent link="FR_thigh"/><child link="FR_calf"/>
+    <origin xyz="0 0 -0.32" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-2.6" upper="-0.5" effort="160" velocity="18"/>
+  </joint>
+
+  <!-- REAR LEFT -->
+  <link name="RL_hip">
+    <inertial><origin xyz="0 0 0"/><mass value="1.8"/><inertia ixx="0.006" ixy="0" ixz="0" iyy="0.006" iyz="0" izz="0.006"/></inertial>
+    <visual><origin xyz="0 0.04 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.065" length="0.09"/></geometry><material name="charcoal"/></visual>
+    <collision><origin xyz="0 0.04 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.065" length="0.09"/></geometry></collision>
+  </link>
+  <joint name="RL_hip_joint" type="revolute">
+    <parent link="base_link"/><child link="RL_hip"/>
+    <origin xyz="-0.33 0.155 0" rpy="0 0 0"/><axis xyz="1 0 0"/>
+    <limit lower="-0.65" upper="0.65" effort="160" velocity="18"/>
+  </joint>
+  <link name="RL_thigh">
+    <inertial><origin xyz="0 0 -0.16"/><mass value="2.0"/><inertia ixx="0.022" ixy="0" ixz="0" iyy="0.022" iyz="0" izz="0.004"/></inertial>
+    <visual><origin xyz="0 0 -0.16"/><geometry><box size="0.065 0.055 0.32"/></geometry><material name="charcoal"/></visual>
+    <collision><origin xyz="0 0 -0.16"/><geometry><box size="0.065 0.055 0.32"/></geometry></collision>
+  </link>
+  <joint name="RL_thigh_joint" type="revolute">
+    <parent link="RL_hip"/><child link="RL_thigh"/>
+    <origin xyz="0 0.085 0" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-1.5" upper="2.2" effort="160" velocity="18"/>
+  </joint>
+  <link name="RL_calf">
+    <inertial><origin xyz="0 0 -0.16"/><mass value="0.7"/><inertia ixx="0.008" ixy="0" ixz="0" iyy="0.008" iyz="0" izz="0.001"/></inertial>
+    <visual><origin xyz="0 0 -0.16"/><geometry><cylinder radius="0.022" length="0.32"/></geometry><material name="tan"/></visual>
+    <collision><origin xyz="0 0 -0.16"/><geometry><cylinder radius="0.022" length="0.32"/></geometry></collision>
+    <visual><origin xyz="0 0 -0.32"/><geometry><sphere radius="0.035"/></geometry><material name="rubber"/></visual>
+    <collision><origin xyz="0 0 -0.32"/><geometry><sphere radius="0.035"/></geometry></collision>
+  </link>
+  <joint name="RL_calf_joint" type="revolute">
+    <parent link="RL_thigh"/><child link="RL_calf"/>
+    <origin xyz="0 0 -0.32" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-2.6" upper="-0.5" effort="160" velocity="18"/>
+  </joint>
+
+  <!-- REAR RIGHT -->
+  <link name="RR_hip">
+    <inertial><origin xyz="0 0 0"/><mass value="1.8"/><inertia ixx="0.006" ixy="0" ixz="0" iyy="0.006" iyz="0" izz="0.006"/></inertial>
+    <visual><origin xyz="0 -0.04 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.065" length="0.09"/></geometry><material name="charcoal"/></visual>
+    <collision><origin xyz="0 -0.04 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.065" length="0.09"/></geometry></collision>
+  </link>
+  <joint name="RR_hip_joint" type="revolute">
+    <parent link="base_link"/><child link="RR_hip"/>
+    <origin xyz="-0.33 -0.155 0" rpy="0 0 0"/><axis xyz="1 0 0"/>
+    <limit lower="-0.65" upper="0.65" effort="160" velocity="18"/>
+  </joint>
+  <link name="RR_thigh">
+    <inertial><origin xyz="0 0 -0.16"/><mass value="2.0"/><inertia ixx="0.022" ixy="0" ixz="0" iyy="0.022" iyz="0" izz="0.004"/></inertial>
+    <visual><origin xyz="0 0 -0.16"/><geometry><box size="0.065 0.055 0.32"/></geometry><material name="charcoal"/></visual>
+    <collision><origin xyz="0 0 -0.16"/><geometry><box size="0.065 0.055 0.32"/></geometry></collision>
+  </link>
+  <joint name="RR_thigh_joint" type="revolute">
+    <parent link="RR_hip"/><child link="RR_thigh"/>
+    <origin xyz="0 -0.085 0" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-1.5" upper="2.2" effort="160" velocity="18"/>
+  </joint>
+  <link name="RR_calf">
+    <inertial><origin xyz="0 0 -0.16"/><mass value="0.7"/><inertia ixx="0.008" ixy="0" ixz="0" iyy="0.008" iyz="0" izz="0.001"/></inertial>
+    <visual><origin xyz="0 0 -0.16"/><geometry><cylinder radius="0.022" length="0.32"/></geometry><material name="tan"/></visual>
+    <collision><origin xyz="0 0 -0.16"/><geometry><cylinder radius="0.022" length="0.32"/></geometry></collision>
+    <visual><origin xyz="0 0 -0.32"/><geometry><sphere radius="0.035"/></geometry><material name="rubber"/></visual>
+    <collision><origin xyz="0 0 -0.32"/><geometry><sphere radius="0.035"/></geometry></collision>
+  </link>
+  <joint name="RR_calf_joint" type="revolute">
+    <parent link="RR_thigh"/><child link="RR_calf"/>
+    <origin xyz="0 0 -0.32" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <limit lower="-2.6" upper="-0.5" effort="160" velocity="18"/>
+  </joint>
+</robot>

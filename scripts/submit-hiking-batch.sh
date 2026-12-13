@@ -3,11 +3,11 @@
 #
 # Resource limits (calibrated from 700+ completed chunks: 5-7m runtime, 8-13 GB MaxRSS):
 #   Stage A (Calibration on gamma Ampere|Ada excluding 16GB rtxa4000): 30m, 24G RAM, 4 CPUs
-#   Stage B (Disjoint pools across gamma + scavenger on all >=24GB Ampere/Ada/Hopper GPUs):
+#   Stage B (Disjoint pools across gamma + scavenger on all >=24GB Ampere/Ada GPUs):
 #       - Pool 1 (gamma default, non-preemptible): Ampere|Ada (rtxa5000/rtxa6000/l40s, excl gammagpu05)
 #       - Pool 2 (scavenger --requeue): rtxa5000 (24 GB)
-#       - Pool 3 (scavenger --requeue): rtxa6000 (48 GB)
-#       - Pool 4 (scavenger --requeue): Ada|Hopper (l40s/rtx6000ada/h100/h200)
+#       - Pool 3 (scavenger --requeue): rtxa6000 (48 GB, excl tron01)
+#       - Pool 4 (scavenger --requeue): Ada (l40s/rtx6000ada — no Hopper, vipe lacks sm_90 kernels)
 #       Each chunk: 15m, 20G RAM, 4 CPUs.
 #
 # Usage (on Nexus login node):
@@ -90,7 +90,7 @@ export VIPE_METRICTRAIL_DPVO_CHECKPOINT='$PROJECT/vipe/checkpoints/dino_dpvo.pth
     --project '$PROJECT' \
     --skip-existing"
 
-# Split chunks across 4 disjoint pools (15% gamma Ampere|Ada, 40% scavenger A5000, 25% scavenger A6000, 20% scavenger Ada|Hopper)
+# Split chunks across 4 disjoint pools (15% gamma Ampere|Ada, 40% scavenger A5000, 25% scavenger A6000, 20% scavenger Ada)
 read -r E1 E2 E3 <<< "$(python3 -c "n=$NUM_CHUNKS; a=max(0, int(n*0.15)-1); b=max(a, int(n*0.55)-1); c=max(b, int(n*0.80)-1); print(a, b, c)")"
 
 submit_pool() {
@@ -126,12 +126,12 @@ submit_pool "a5000" $((E1 + 1)) "$E2" \
 
 submit_pool "a6000" $((E2 + 1)) "$E3" \
     --account=scavenger --partition=scavenger --qos=scavenger --requeue \
-    --gres=gpu:rtxa6000:1 \
+    --gres=gpu:rtxa6000:1 --exclude=tron01 \
     --array="$((E2 + 1))-${E3}%${MAX_CONC}"
 
-submit_pool "adahopper" $((E3 + 1)) "$LAST_IDX" \
+submit_pool "ada" $((E3 + 1)) "$LAST_IDX" \
     --account=scavenger --partition=scavenger --qos=scavenger --requeue \
-    --gres=gpu:1 --constraint="Ada|Hopper" \
+    --gres=gpu:1 --constraint="Ada" \
     --array="$((E3 + 1))-${LAST_IDX}%${MAX_CONC}"
 
 echo "Monitor with: squeue -u \$USER"

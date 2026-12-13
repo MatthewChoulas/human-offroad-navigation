@@ -1,6 +1,7 @@
 # Python & virtualenvs
 .venv*/
 venv/
+third_party/
 __pycache__/
 *.py[cod]
 *.so

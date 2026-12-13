@@ -1,0 +1,125 @@
+<?xml version="1.0"?>
+<!-- Clearpath Husky A200 UGV (manufacturer specs: 0.990 x 0.670 x 0.390 m, 50 kg, r=0.1651 m, track=0.555 m, wheelbase=0.512 m) -->
+<robot name="clearpath_husky">
+  <material name="dark_grey"><color rgba="0.16 0.16 0.18 1.0"/></material>
+  <material name="yellow"><color rgba="0.95 0.75 0.05 1.0"/></material>
+  <material name="tire"><color rgba="0.09 0.09 0.09 1.0"/></material>
+
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0.0 0.0 0.14" rpy="0 0 0"/>
+      <mass value="39.6"/>
+      <inertia ixx="1.25" ixy="0.0" ixz="0.0" iyy="2.40" iyz="0.0" izz="3.10"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0.145" rpy="0 0 0"/>
+      <geometry><box size="0.88 0.42 0.22"/></geometry>
+      <material name="dark_grey"/>
+    </visual>
+    <visual>
+      <origin xyz="0 0 0.265" rpy="0 0 0"/>
+      <geometry><box size="0.82 0.44 0.04"/></geometry>
+      <material name="yellow"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.15" rpy="0 0 0"/>
+      <geometry><box size="0.88 0.42 0.23"/></geometry>
+    </collision>
+  </link>
+
+  <!-- Front Left Wheel -->
+  <link name="front_left_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="2.6"/>
+      <inertia ixx="0.022" ixy="0" ixz="0" iyy="0.036" iyz="0" izz="0.022"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1651" length="0.1143"/></geometry>
+      <material name="tire"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1651" length="0.1143"/></geometry>
+    </collision>
+  </link>
+  <joint name="front_left_wheel" type="continuous">
+    <parent link="base_link"/><child link="front_left_wheel_link"/>
+    <origin xyz="0.256 0.2775 0.0328" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="120.0" velocity="15.0"/>
+  </joint>
+
+  <!-- Front Right Wheel -->
+  <link name="front_right_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="2.6"/>
+      <inertia ixx="0.022" ixy="0" ixz="0" iyy="0.036" iyz="0" izz="0.022"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1651" length="0.1143"/></geometry>
+      <material name="tire"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1651" length="0.1143"/></geometry>
+    </collision>
+  </link>
+  <joint name="front_right_wheel" type="continuous">
+    <parent link="base_link"/><child link="front_right_wheel_link"/>
+    <origin xyz="0.256 -0.2775 0.0328" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="120.0" velocity="15.0"/>
+  </joint>
+
+  <!-- Rear Left Wheel -->
+  <link name="rear_left_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="2.6"/>
+      <inertia ixx="0.022" ixy="0" ixz="0" iyy="0.036" iyz="0" izz="0.022"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1651" length="0.1143"/></geometry>
+      <material name="tire"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1651" length="0.1143"/></geometry>
+    </collision>
+  </link>
+  <joint name="rear_left_wheel" type="continuous">
+    <parent link="base_link"/><child link="rear_left_wheel_link"/>
+    <origin xyz="-0.256 0.2775 0.0328" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="120.0" velocity="15.0"/>
+  </joint>
+
+  <!-- Rear Right Wheel -->
+  <link name="rear_right_wheel_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="2.6"/>
+      <inertia ixx="0.022" ixy="0" ixz="0" iyy="0.036" iyz="0" izz="0.022"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1651" length="0.1143"/></geometry>
+      <material name="tire"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+      <geometry><cylinder radius="0.1651" length="0.1143"/></geometry>
+    </collision>
+  </link>
+  <joint name="rear_right_wheel" type="continuous">
+    <parent link="base_link"/><child link="rear_right_wheel_link"/>
+    <origin xyz="-0.256 -0.2775 0.0328" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit effort="120.0" velocity="15.0"/>
+  </joint>
+</robot>
