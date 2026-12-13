@@ -1,19 +1,21 @@
 #!/bin/bash
 # One-command Nexus Slurm launcher for a preprocessed hiking video directory.
 #
-# Submits:
-#   Stage A (1x RTX A5000 on gamma/default, non-preemptible, ~13 min):
-#       Per-video GeoCalib fisheye check + 2-chunk MetricTrail SharedK lock
-#   Stage B (Cluster-wide parallel Slurm array across ALL idle RTX A5000 GPUs
-#            via scavenger --requeue, ~4 min/chunk):
-#       Locked-K MetricTrail + MapAnything (1.5 cm PLY) + 5 cm BEV + Flip-Avg DINOv3 + qc.json
+# Resource limits (calibrated from 700+ completed chunks: 5-7m runtime, 8-13 GB MaxRSS):
+#   Stage A (Calibration on gamma Ampere|Ada excluding 16GB rtxa4000): 30m, 24G RAM, 4 CPUs
+#   Stage B (Disjoint pools across gamma + scavenger on all >=24GB Ampere/Ada/Hopper GPUs):
+#       - Pool 1 (gamma default, non-preemptible): Ampere|Ada (rtxa5000/rtxa6000/l40s, excl gammagpu05)
+#       - Pool 2 (scavenger --requeue): rtxa5000 (24 GB)
+#       - Pool 3 (scavenger --requeue): rtxa6000 (48 GB)
+#       - Pool 4 (scavenger --requeue): Ada|Hopper (l40s/rtx6000ada/h100/h200)
+#       Each chunk: 15m, 20G RAM, 4 CPUs.
 #
 # Usage (on Nexus login node):
-#   bash scripts/submit-hiking-batch.sh <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_A5000=16]
+#   bash scripts/submit-hiking-batch.sh <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_PER_POOL=16]
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
-    echo "Usage: $0 <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_A5000=16]"
+    echo "Usage: $0 <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_PER_POOL=16]"
     exit 1
 fi
 
@@ -38,15 +40,20 @@ LOG_DIR="$VIDEO_DIR/logs"
 mkdir -p "$LOG_DIR"
 LAST_IDX=$((NUM_CHUNKS - 1))
 
-echo "Launching cluster-wide RTX A5000 pipeline for $VIDEO_NAME ($NUM_CHUNKS chunks, up to $MAX_CONC concurrent A5000s)..."
+echo "Launching multi-partition / multi-GPU pipeline for $VIDEO_NAME ($NUM_CHUNKS chunks)..."
 
-# Stage A: Per-video GeoCalib + 2-chunk MetricTrail SharedK lock (non-preemptible on gamma)
-CAL_JOB=$(sbatch --parsable \
-    --account=gamma --partition=gamma --qos=default \
-    --job-name="cal-${VIDEO_NAME}" \
-    --gres=gpu:rtxa5000:1 --cpus-per-task=4 --mem=32G --time=00:40:00 \
-    --output="$LOG_DIR/stageA-calibrate-%j.log" \
-    --wrap="set -euo pipefail
+# Stage A: Per-video GeoCalib + 2-chunk MetricTrail SharedK lock (skip if video_calibration.json exists)
+DEP_FLAG=""
+if [ -f "$VIDEO_DIR/video_calibration.json" ]; then
+    echo "  Stage A: video_calibration.json already exists — skipping calibration."
+else
+    CAL_JOB=$(sbatch --parsable \
+        --account=gamma --partition=gamma --qos=default \
+        --job-name="cal-${VIDEO_NAME}" \
+        --gres=gpu:1 --constraint="Ampere|Ada" --exclude=gammagpu05 \
+        --cpus-per-task=4 --mem=24G --time=00:30:00 \
+        --output="$LOG_DIR/stageA-calibrate-%j.log" \
+        --wrap="set -euo pipefail
 export XDG_CACHE_HOME='$PROJECT/cache'
 export HF_HOME='$PROJECT/hf-cache'
 export HF_HUB_OFFLINE=1
@@ -60,18 +67,12 @@ export VIPE_METRICTRAIL_DPVO_CHECKPOINT='$PROJECT/vipe/checkpoints/dino_dpvo.pth
 '$PROJECT/env-mapanything/bin/python' '$PROJECT/scripts/calibrate-video.py' \
     --video-dir '$VIDEO_DIR' \
     --project '$PROJECT'"
-)
-echo "  Stage A (Calibration on gamma rtxa5000): Job $CAL_JOB"
+    )
+    echo "  Stage A (Calibration on gamma Ampere|Ada): Job $CAL_JOB"
+    DEP_FLAG="--dependency=afterok:${CAL_JOB}"
+fi
 
-# Stage B: All chunks on cluster-wide RTX A5000s (scavenger --requeue)
-ARR_JOB=$(sbatch --parsable \
-    --dependency="afterok:${CAL_JOB}" \
-    --account=scavenger --partition=scavenger --qos=scavenger --requeue \
-    --job-name="proc-${VIDEO_NAME}" \
-    --array="0-${LAST_IDX}%${MAX_CONC}" \
-    --gres=gpu:rtxa5000:1 --cpus-per-task=4 --mem=32G --time=00:25:00 \
-    --output="$LOG_DIR/stageB-a5000-%A_%a.log" \
-    --wrap="set -euo pipefail
+STAGEB_WRAP="set -euo pipefail
 export XDG_CACHE_HOME='$PROJECT/cache'
 export HF_HOME='$PROJECT/hf-cache'
 export HF_HUB_OFFLINE=1
@@ -87,9 +88,50 @@ export VIPE_METRICTRAIL_DPVO_CHECKPOINT='$PROJECT/vipe/checkpoints/dino_dpvo.pth
     --video-dir '$VIDEO_DIR' \
     --chunk-idx \${SLURM_ARRAY_TASK_ID} \
     --project '$PROJECT' \
-    --bev-res 0.05 \
-    --voxel-size 0.015 \
     --skip-existing"
-)
-echo "  Stage B (Chunks 0-${LAST_IDX} on cluster-wide RTX A5000s, %${MAX_CONC}): Job $ARR_JOB (afterok:$CAL_JOB)"
+
+# Split chunks across 4 disjoint pools (15% gamma Ampere|Ada, 40% scavenger A5000, 25% scavenger A6000, 20% scavenger Ada|Hopper)
+read -r E1 E2 E3 <<< "$(python3 -c "n=$NUM_CHUNKS; a=max(0, int(n*0.15)-1); b=max(a, int(n*0.55)-1); c=max(b, int(n*0.80)-1); print(a, b, c)")"
+
+submit_pool() {
+    local label="$1"; shift
+    local start="$1"; shift
+    local end="$1"; shift
+    if [ "$start" -gt "$end" ] || [ "$start" -gt "$LAST_IDX" ]; then
+        return
+    fi
+    if [ "$end" -gt "$LAST_IDX" ]; then
+        end="$LAST_IDX"
+    fi
+    local jid
+    jid=$(sbatch --parsable $DEP_FLAG "$@" \
+        --job-name="proc-${VIDEO_NAME}" \
+        --cpus-per-task=4 --mem=20G --time=00:15:00 \
+        --output="$LOG_DIR/stageB-${label}-%A_%a.log" \
+        --wrap="$STAGEB_WRAP"
+    )
+    echo "  Stage B [$label] (chunks ${start}-${end}): Job $jid"
+}
+
+GAMMA_CONC=$(( MAX_CONC < 6 ? MAX_CONC : 6 ))
+submit_pool "gamma" 0 "$E1" \
+    --account=gamma --partition=gamma --qos=default \
+    --gres=gpu:1 --constraint="Ampere|Ada" --exclude=gammagpu05 \
+    --array="0-${E1}%${GAMMA_CONC}"
+
+submit_pool "a5000" $((E1 + 1)) "$E2" \
+    --account=scavenger --partition=scavenger --qos=scavenger --requeue \
+    --gres=gpu:rtxa5000:1 \
+    --array="$((E1 + 1))-${E2}%${MAX_CONC}"
+
+submit_pool "a6000" $((E2 + 1)) "$E3" \
+    --account=scavenger --partition=scavenger --qos=scavenger --requeue \
+    --gres=gpu:rtxa6000:1 \
+    --array="$((E2 + 1))-${E3}%${MAX_CONC}"
+
+submit_pool "adahopper" $((E3 + 1)) "$LAST_IDX" \
+    --account=scavenger --partition=scavenger --qos=scavenger --requeue \
+    --gres=gpu:1 --constraint="Ada|Hopper" \
+    --array="$((E3 + 1))-${LAST_IDX}%${MAX_CONC}"
+
 echo "Monitor with: squeue -u \$USER"
