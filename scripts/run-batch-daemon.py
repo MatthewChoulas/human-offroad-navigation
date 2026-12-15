@@ -70,7 +70,8 @@ def nexus_free_gb() -> float:
 
 
 def local_free_gb() -> float:
-    usage = shutil.disk_usage(".")
+    target = Path("data/reconstructed")
+    usage = shutil.disk_usage(target if target.exists() else ".")
     return usage.free / (1024 ** 3)
 
 
@@ -161,18 +162,55 @@ def prepare_local_video(vid: str, url: str, workers: int, crf: int) -> bool:
     return r.returncode == 0
 
 
-def upload_and_submit(vid: str, max_conc: int):
+def nexus_video_qc_count(vid: str) -> int:
+    out = ssh_cmd(f"ls {NEXUS_PROJECT}/chunks/{vid}/processed/*/qc.json 2>/dev/null | wc -l")
+    return int(out.strip() or "0")
+
+
+def nexus_reserved_gb(active_vids: list[str]) -> float:
+    """Estimate future scratch growth from videos currently running on Nexus."""
+    reserved = 0.0
+    for vid in active_vids:
+        total = local_chunk_count(vid)
+        if total <= 0:
+            try:
+                out = ssh_cmd(
+                    f"python3 -c \"import json; print(json.load(open('{NEXUS_PROJECT}/chunks/{vid}/manifest.json'))['num_chunks'])\""
+                )
+                total = int(out.strip())
+            except Exception:
+                total = 100
+        done = nexus_video_qc_count(vid)
+        remaining_chunks = max(0, total - done)
+        reserved += remaining_chunks * 0.16
+    return reserved
+
+
+def upload_and_submit(vid: str, max_conc: int, already_on_nexus: bool = False) -> bool:
     wait_for_ssh()
-    log(f"[{vid}] Uploading chunks to Nexus...")
-    subprocess.run([
-        "rsync", "-av", "-e", f"ssh -o ControlPath={CTRL_SOCK}",
-        f"data/chunks/{vid}/",
-        f"{NEXUS_HOST}:{NEXUS_PROJECT}/chunks/{vid}/",
-    ], check=True)
-    log(f"[{vid}] Submitting Stage A + Stage B (RTX A5000, %{max_conc})...")
-    out = ssh_cmd(f"bash {NEXUS_PROJECT}/scripts/submit-hiking-batch.sh {NEXUS_PROJECT}/chunks/{vid} {max_conc}")
-    for line in out.splitlines():
-        log(f"  {line}")
+    try:
+        if already_on_nexus:
+            log(f"[{vid}] Syncing any missing chunks to existing Nexus dir...")
+        else:
+            log(f"[{vid}] Uploading chunks to Nexus...")
+        subprocess.run([
+            "rsync", "-av", "-e", f"ssh -o ControlPath={CTRL_SOCK}",
+            f"data/chunks/{vid}/",
+            f"{NEXUS_HOST}:{NEXUS_PROJECT}/chunks/{vid}/",
+        ], check=True)
+        log(f"[{vid}] Submitting Stage A + Stage B (multi-pool, %{max_conc})...")
+        r = subprocess.run(
+            ["ssh", "-o", f"ControlPath={CTRL_SOCK}", NEXUS_HOST,
+             f"bash {NEXUS_PROJECT}/scripts/submit-hiking-batch.sh {NEXUS_PROJECT}/chunks/{vid} {max_conc}"],
+            capture_output=True, text=True, check=True,
+        )
+        for line in r.stdout.splitlines():
+            log(f"  {line}")
+        return True
+    except subprocess.CalledProcessError as e:
+        err = (e.stderr or e.stdout or str(e)).strip()
+        log(f"[{vid}] WARNING: upload/submit failed (will retry next poll): {err}")
+        return False
 
 
 def reap_finished_on_nexus(prune_local_inputs: bool):
@@ -181,12 +219,15 @@ def reap_finished_on_nexus(prune_local_inputs: bool):
         if video_has_active_job(vid, active_prefixes):
             continue
         # Check if processed dir exists on Nexus (meaning it ran)
-        n_qc = int(ssh_cmd(f"ls {NEXUS_PROJECT}/chunks/{vid}/processed/*/qc.json 2>/dev/null | wc -l"))
+        n_qc = nexus_video_qc_count(vid)
         if n_qc == 0:
             continue
         log(f"[{vid}] Finished on Nexus ({n_qc} chunks) -> pulling & cleaning remote...")
         r = subprocess.run(["bash", "scripts/pull-and-clean-nexus.sh", vid, "--clean-remote"])
-        if r.returncode == 0 and prune_local_inputs:
+        if r.returncode != 0:
+            log(f"[{vid}] WARNING: pull-and-clean exited with code {r.returncode}; keeping remote dir for inspection.")
+            continue
+        if prune_local_inputs:
             raw_mp4 = Path("data/videos") / f"{vid}.mp4"
             clips_dir = Path("data/chunks") / vid / "clips"
             if raw_mp4.exists():
@@ -235,22 +276,36 @@ def main():
         active_prefixes = nexus_active_job_videos()
         active_on_nexus = [v for v in on_nexus if video_has_active_job(v, active_prefixes)]
         free_nx = nexus_free_gb()
+        reserved_nx = nexus_reserved_gb(active_on_nexus)
+        eff_free_nx = free_nx - reserved_nx
         free_loc = local_free_gb()
-        log(f"Status: {len(queue) - len(remaining)}/{len(queue)} done | active on Nexus: {active_on_nexus} | Nexus free: {free_nx:.0f}GB | Local free: {free_loc:.0f}GB")
+        log(
+            f"Status: {len(queue) - len(remaining)}/{len(queue)} done | "
+            f"active on Nexus: {active_on_nexus} | "
+            f"Nexus free: {free_nx:.0f}GB (eff {eff_free_nx:.0f}GB after {reserved_nx:.0f}GB reserved) | "
+            f"Local free: {free_loc:.0f}GB"
+        )
 
-        # 1. Submit any already-encoded local video if Nexus has slots & disk
+        # 1. Submit any already-encoded local video (including previously uploaded unsubmitted ones)
         submitted = False
         if len(active_on_nexus) < args.max_active_nexus:
             for vid, _ in remaining:
-                if vid in on_nexus or not is_locally_encoded(vid):
+                if vid in active_on_nexus or not is_locally_encoded(vid):
                     continue
-                est_need_gb = max(args.min_nexus_free_gb, local_chunk_count(vid) * 0.20 + 8.0)
-                if free_nx >= est_need_gb:
-                    upload_and_submit(vid, args.max_conc)
-                    submitted = True
+                already_uploaded = vid in on_nexus
+                if already_uploaded and nexus_video_qc_count(vid) > 0:
+                    continue  # already ran (e.g. awaiting manual inspection after partial pull failure)
+                per_chunk_gb = 0.16 if already_uploaded else 0.22
+                est_need_gb = max(args.min_nexus_free_gb, local_chunk_count(vid) * per_chunk_gb + 10.0)
+                if eff_free_nx >= est_need_gb:
+                    if upload_and_submit(vid, args.max_conc, already_on_nexus=already_uploaded):
+                        submitted = True
                     break
                 else:
-                    log(f"[{vid}] Waiting for Nexus space (need ~{est_need_gb:.0f}GB, have {free_nx:.0f}GB)")
+                    log(
+                        f"[{vid}] Waiting for Nexus space "
+                        f"(need ~{est_need_gb:.0f}GB, eff free {eff_free_nx:.0f}GB / raw {free_nx:.0f}GB)"
+                    )
                     break
 
         if submitted:

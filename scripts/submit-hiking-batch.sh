@@ -8,19 +8,21 @@
 #       - Pool 2 (scavenger --requeue): rtxa5000 (24 GB)
 #       - Pool 3 (scavenger --requeue): rtxa6000 (48 GB, excl tron01)
 #       - Pool 4 (scavenger --requeue): Ada (l40s/rtx6000ada — no Hopper, vipe lacks sm_90 kernels)
-#       Each chunk: 15m, 20G RAM, 4 CPUs.
+#   Packs multiple chunks per Slurm array task on large videos (1/2/4 chunks/task) so
+#   concurrent videos stay well below Nexus's scavenger MaxSubmitPU=500 job limit.
 #
 # Usage (on Nexus login node):
-#   bash scripts/submit-hiking-batch.sh <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_PER_POOL=16]
+#   bash scripts/submit-hiking-batch.sh <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_PER_POOL=16] [CHUNKS_PER_TASK=auto]
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
-    echo "Usage: $0 <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_PER_POOL=16]"
+    echo "Usage: $0 <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_PER_POOL=16] [CHUNKS_PER_TASK=auto]"
     exit 1
 fi
 
 VIDEO_DIR="$1"
 MAX_CONC="${2:-16}"
+CHUNKS_PER_TASK="${3:-auto}"
 PROJECT="/fs/nexus-scratch/mchoulas/human-offroad-navigation"
 MANIFEST="$VIDEO_DIR/manifest.json"
 
@@ -36,11 +38,26 @@ if [ "$NUM_CHUNKS" -le 0 ]; then
     exit 1
 fi
 
+if [ "$CHUNKS_PER_TASK" = "auto" ]; then
+    if [ "$NUM_CHUNKS" -le 64 ]; then
+        CHUNKS_PER_TASK=1
+    elif [ "$NUM_CHUNKS" -le 160 ]; then
+        CHUNKS_PER_TASK=2
+    else
+        CHUNKS_PER_TASK=4
+    fi
+fi
+
+NUM_TASKS=$(( (NUM_CHUNKS + CHUNKS_PER_TASK - 1) / CHUNKS_PER_TASK ))
+LAST_IDX=$((NUM_CHUNKS - 1))
+LAST_TASK=$((NUM_TASKS - 1))
+TASK_MINS=$(( 15 * CHUNKS_PER_TASK ))
+TASK_TIME=$(printf "%02d:%02d:00" $((TASK_MINS / 60)) $((TASK_MINS % 60)))
+
 LOG_DIR="$VIDEO_DIR/logs"
 mkdir -p "$LOG_DIR"
-LAST_IDX=$((NUM_CHUNKS - 1))
 
-echo "Launching multi-partition / multi-GPU pipeline for $VIDEO_NAME ($NUM_CHUNKS chunks)..."
+echo "Launching multi-partition / multi-GPU pipeline for $VIDEO_NAME ($NUM_CHUNKS chunks -> $NUM_TASKS array tasks, ${CHUNKS_PER_TASK} chunks/task, wall=${TASK_TIME})..."
 
 # Stage A: Per-video GeoCalib + 2-chunk MetricTrail SharedK lock (skip if video_calibration.json exists)
 DEP_FLAG=""
@@ -84,33 +101,47 @@ export PYTHONUNBUFFERED=1
 export CUDA_HOME='$PROJECT/vipe-cu128'
 export LD_LIBRARY_PATH='$PROJECT/vipe-cu128/lib:$PROJECT/vipe-cu128/lib64:\${LD_LIBRARY_PATH:-}'
 export VIPE_METRICTRAIL_DPVO_CHECKPOINT='$PROJECT/vipe/checkpoints/dino_dpvo.pth'
-'$PROJECT/env-mapanything/bin/python' '$PROJECT/scripts/process-chunk.py' \
-    --video-dir '$VIDEO_DIR' \
-    --chunk-idx \${SLURM_ARRAY_TASK_ID} \
-    --project '$PROJECT' \
-    --skip-existing"
+START_IDX=\$(( SLURM_ARRAY_TASK_ID * ${CHUNKS_PER_TASK} ))
+END_IDX=\$(( START_IDX + ${CHUNKS_PER_TASK} - 1 ))
+if [ \"\$END_IDX\" -gt ${LAST_IDX} ]; then END_IDX=${LAST_IDX}; fi
+FAILED=0
+for CIDX in \$(seq \"\$START_IDX\" \"\$END_IDX\"); do
+    echo \"=== Task \${SLURM_ARRAY_TASK_ID}: chunk \${CIDX} (\${START_IDX}..\${END_IDX}) ===\"
+    if ! '$PROJECT/env-mapanything/bin/python' '$PROJECT/scripts/process-chunk.py' \
+        --video-dir '$VIDEO_DIR' \
+        --chunk-idx \"\$CIDX\" \
+        --project '$PROJECT' \
+        --skip-existing; then
+        echo \"WARN: chunk \${CIDX} failed; continuing batch\"
+        FAILED=\$((FAILED + 1))
+    fi
+done
+echo \"Task \${SLURM_ARRAY_TASK_ID} finished (failed=\${FAILED}).\""
 
-# Split chunks across 4 disjoint pools (15% gamma Ampere|Ada, 40% scavenger A5000, 25% scavenger A6000, 20% scavenger Ada)
-read -r E1 E2 E3 <<< "$(python3 -c "n=$NUM_CHUNKS; a=max(0, int(n*0.15)-1); b=max(a, int(n*0.55)-1); c=max(b, int(n*0.80)-1); print(a, b, c)")"
+# Split array tasks across 4 disjoint pools (15% gamma Ampere|Ada, 40% scavenger A5000, 25% scavenger A6000, 20% scavenger Ada)
+read -r E1 E2 E3 <<< "$(python3 -c "n=$NUM_TASKS; a=max(0, int(n*0.15)-1); b=max(a, int(n*0.55)-1); c=max(b, int(n*0.80)-1); print(a, b, c)")"
 
 submit_pool() {
     local label="$1"; shift
     local start="$1"; shift
     local end="$1"; shift
-    if [ "$start" -gt "$end" ] || [ "$start" -gt "$LAST_IDX" ]; then
+    if [ "$start" -gt "$end" ] || [ "$start" -gt "$LAST_TASK" ]; then
         return
     fi
-    if [ "$end" -gt "$LAST_IDX" ]; then
-        end="$LAST_IDX"
+    if [ "$end" -gt "$LAST_TASK" ]; then
+        end="$LAST_TASK"
     fi
+    local cstart=$(( start * CHUNKS_PER_TASK ))
+    local cend=$(( (end + 1) * CHUNKS_PER_TASK - 1 ))
+    if [ "$cend" -gt "$LAST_IDX" ]; then cend="$LAST_IDX"; fi
     local jid
     jid=$(sbatch --parsable $DEP_FLAG "$@" \
         --job-name="proc-${VIDEO_NAME}" \
-        --cpus-per-task=4 --mem=20G --time=00:15:00 \
+        --cpus-per-task=4 --mem=20G --time="$TASK_TIME" \
         --output="$LOG_DIR/stageB-${label}-%A_%a.log" \
         --wrap="$STAGEB_WRAP"
     )
-    echo "  Stage B [$label] (chunks ${start}-${end}): Job $jid"
+    echo "  Stage B [$label] (tasks ${start}-${end}, chunks ${cstart}-${cend}): Job $jid"
 }
 
 GAMMA_CONC=$(( MAX_CONC < 6 ? MAX_CONC : 6 ))
@@ -129,9 +160,9 @@ submit_pool "a6000" $((E2 + 1)) "$E3" \
     --gres=gpu:rtxa6000:1 --exclude=tron01 \
     --array="$((E2 + 1))-${E3}%${MAX_CONC}"
 
-submit_pool "ada" $((E3 + 1)) "$LAST_IDX" \
+submit_pool "ada" $((E3 + 1)) "$LAST_TASK" \
     --account=scavenger --partition=scavenger --qos=scavenger --requeue \
     --gres=gpu:1 --constraint="Ada" \
-    --array="$((E3 + 1))-${LAST_IDX}%${MAX_CONC}"
+    --array="$((E3 + 1))-${LAST_TASK}%${MAX_CONC}"
 
 echo "Monitor with: squeue -u \$USER"

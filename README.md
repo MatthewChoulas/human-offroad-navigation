@@ -168,7 +168,68 @@ MPLCONFIGDIR=/tmp/mpl OPENBLAS_NUM_THREADS=1 .venv-reconstruction/bin/python scr
    .venv-reconstruction/bin/python scripts/run-batch-daemon.py \
      --csv data/video_list.csv \
      --max-active-nexus 2 \
-     --prune-local-inputs
+     --workers 6 \
+     2>&1 | tee -a /scratch2/mchoulas/human-offroad-navigation/daemon.log
    ```
-   - Automatically skips any video already present in `data/reconstructed/<VIDEO_ID>/`.
-   - Guards Nexus scratch space, uploads & submits Stage A + Stage B on RTX A5000s, overlaps local `yt-dlp` + pre-filter + chunk encoding, and pulls & cleans completed videos automatically.
+   - On `gammawks19`, `data/videos`, `data/chunks`, and `data/reconstructed` are symlinked into `/scratch2/mchoulas/human-offroad-navigation/data/` (6.7 TB local scratch) so `/nfshomes` stays clean.
+   - Add `--prune-local-inputs` if disk is tight; omit it on `/scratch2` to keep the 10 fps clips/videos for downstream VLM training.
+   - Automatically skips any video already present in `data/reconstructed/<VIDEO_ID>/`, reserves Nexus scratch space for in-flight jobs, batches chunks per Slurm array task (to stay below Nexus's `scavenger` `MaxSubmitPU=500` limit), overlaps local prep, and pulls & cleans completed videos automatically.
+
+---
+
+## Monitoring & Operations (Lab PC & Remote via Nexus)
+
+### On the Lab PC (`gammawks19`)
+```bash
+# Reattach to tmux (detach without stopping: Ctrl+b then d)
+tmux attach -t hiking
+
+# Follow daemon log without attaching
+tail -f /scratch2/mchoulas/human-offroad-navigation/daemon.log
+
+# Check/reopen the persistent Nexus SSH ControlMaster socket
+ssh -S /tmp/nexus-mchoulas-3 -O check mchoulas@nexusgamma00.umiacs.umd.edu
+ssh -M -S /tmp/nexus-mchoulas-3 -o ControlPersist=24h -o ServerAliveInterval=30 -o ServerAliveCountMax=20 -fN mchoulas@nexusgamma00.umiacs.umd.edu
+
+# Check local disk space & QC summary of pulled videos
+df -h /scratch2 && du -sh /scratch2/mchoulas/human-offroad-navigation/data/*
+.venv-reconstruction/bin/python -c "
+import json, pathlib
+for d in sorted(pathlib.Path('data/reconstructed').glob('*')):
+    qcs = list((d / 'processed').glob('*/qc.json'))
+    passed = sum(json.loads(p.read_text()).get('pass', False) for p in qcs)
+    print(f'{d.name}: {passed}/{len(qcs)} PASS QC')
+"
+```
+*(If you accidentally press `Ctrl+C` inside `tmux`, just re-run the daemon command above — completed videos, encoded chunks, and active Nexus jobs all resume automatically.)*
+
+### Remotely When SSHed Into Nexus (`nexusgamma00.umiacs.umd.edu`)
+```bash
+# 1. Active GPU jobs (running vs. pending) + Nexus scratch space
+squeue -u mchoulas -o "%.14i %.16j %.8T %.10M %R"
+echo "---"
+df -h /fs/nexus-scratch/mchoulas
+
+# Quick count of GPUs actively running right now
+squeue -u mchoulas -t R -h | wc -l
+
+# 2. Chunk progress & QC pass rate for each video currently on Nexus
+python3 -c '
+import json
+from pathlib import Path
+for d in sorted(Path("/fs/nexus-scratch/mchoulas/human-offroad-navigation/chunks").glob("*")):
+    if not d.is_dir(): continue
+    m = json.loads((d / "manifest.json").read_text()) if (d / "manifest.json").exists() else {}
+    total = m.get("num_chunks", 0)
+    qcs = list((d / "processed").glob("*/qc.json"))
+    passed = sum(json.loads(p.read_text()).get("pass", False) for p in qcs)
+    cal = "YES" if (d / "video_calibration.json").exists() else "NO"
+    print(f"{d.name}: cal={cal} | {len(qcs)}/{total} done ({passed} PASS QC)")
+'
+
+# 3. Peek at the most recent Stage B GPU log
+ls -t /fs/nexus-scratch/mchoulas/human-offroad-navigation/chunks/*/logs/stageB-*.log | head -n 1 | xargs tail -n 25
+
+# 4. Jump from Nexus to gammawks19 to check daemon.log & pulled videos on /scratch2
+ssh gammawks19.umiacs.umd.edu "tail -n 20 /scratch2/mchoulas/human-offroad-navigation/daemon.log && echo '---' && ls -1 /scratch2/mchoulas/human-offroad-navigation/data/reconstructed/"
+```

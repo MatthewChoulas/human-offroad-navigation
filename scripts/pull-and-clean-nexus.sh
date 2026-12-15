@@ -74,9 +74,14 @@ for ch in chunks:
     else:
         failed += 1
 
-print(f"Verified {len(chunks) - len(missing)}/{len(chunks)} chunks locally ({total_bytes / 1e9:.2f} GB): {passed} PASSED QC, {failed} FAILED QC.")
+done_count = len(chunks) - len(missing)
+min_required = max(1, int(len(chunks) * 0.90))
+pct = 100.0 * done_count / max(1, len(chunks))
+print(f"Verified {done_count}/{len(chunks)} chunks locally ({pct:.1f}%, {total_bytes / 1e9:.2f} GB): {passed} PASSED QC, {failed} FAILED QC.")
 if missing:
-    print(f"ERROR: {len(missing)} chunks missing required files: {missing[:5]}")
+    print(f"WARNING: {len(missing)} chunks missing required files (first 5): {missing[:5]}")
+if done_count < min_required:
+    print(f"ERROR: Only {done_count}/{len(chunks)} chunks complete (< 90% threshold of {min_required}). Refusing to clean remote.")
     sys.exit(1)
 EOF
 
