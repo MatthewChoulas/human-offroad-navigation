@@ -3,25 +3,23 @@
 #
 # Resource limits (calibrated from 700+ completed chunks: 5-7m runtime, 8-13 GB MaxRSS):
 #   Stage A (Calibration on gamma Ampere|Ada excluding 16GB rtxa4000): 30m, 24G RAM, 4 CPUs
-#   Stage B (Disjoint pools across gamma + scavenger on all >=24GB Ampere/Ada GPUs):
-#       - Pool 1 (gamma default, non-preemptible): Ampere|Ada (rtxa5000/rtxa6000/l40s, excl gammagpu05)
-#       - Pool 2 (scavenger --requeue): rtxa5000 (24 GB)
-#       - Pool 3 (scavenger --requeue): rtxa6000 (48 GB, excl tron01)
-#       - Pool 4 (scavenger --requeue): Ada (l40s/rtx6000ada — no Hopper, vipe lacks sm_90 kernels)
-#   Packs multiple chunks per Slurm array task on large videos (1/2/4 chunks/task) so
-#   concurrent videos stay well below Nexus's scavenger MaxSubmitPU=500 job limit.
+#   Stage B (2 high-throughput pools — avoids A6000/Ada straggler tails & 16GB rtxa4000 OOMs):
+#       - Pool 1 (gamma default, non-preemptible, 15%): Ampere|Ada (excl gammagpu05)
+#       - Pool 2 (scavenger --requeue, 85%): rtxa5000 (24 GB, highest supply & lowest demand)
+#   Packs 1 chunk/task (<=120 chunks) or 2 chunks/task (>120 chunks) for short 15-30m
+#   backfill-friendly walltimes while staying well below scavenger MaxSubmitPU=500.
 #
 # Usage (on Nexus login node):
-#   bash scripts/submit-hiking-batch.sh <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_PER_POOL=16] [CHUNKS_PER_TASK=auto]
+#   bash scripts/submit-hiking-batch.sh <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_PER_POOL=32] [CHUNKS_PER_TASK=auto]
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
-    echo "Usage: $0 <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_PER_POOL=16] [CHUNKS_PER_TASK=auto]"
+    echo "Usage: $0 <VIDEO_CHUNKS_DIR_ON_NEXUS> [MAX_CONCURRENT_PER_POOL=32] [CHUNKS_PER_TASK=auto]"
     exit 1
 fi
 
 VIDEO_DIR="$1"
-MAX_CONC="${2:-16}"
+MAX_CONC="${2:-32}"
 CHUNKS_PER_TASK="${3:-auto}"
 PROJECT="/fs/nexus-scratch/mchoulas/human-offroad-navigation"
 MANIFEST="$VIDEO_DIR/manifest.json"
@@ -39,12 +37,10 @@ if [ "$NUM_CHUNKS" -le 0 ]; then
 fi
 
 if [ "$CHUNKS_PER_TASK" = "auto" ]; then
-    if [ "$NUM_CHUNKS" -le 64 ]; then
+    if [ "$NUM_CHUNKS" -le 120 ]; then
         CHUNKS_PER_TASK=1
-    elif [ "$NUM_CHUNKS" -le 160 ]; then
-        CHUNKS_PER_TASK=2
     else
-        CHUNKS_PER_TASK=4
+        CHUNKS_PER_TASK=2
     fi
 fi
 
@@ -118,8 +114,8 @@ for CIDX in \$(seq \"\$START_IDX\" \"\$END_IDX\"); do
 done
 echo \"Task \${SLURM_ARRAY_TASK_ID} finished (failed=\${FAILED}).\""
 
-# Split array tasks across 4 disjoint pools (15% gamma Ampere|Ada, 40% scavenger A5000, 25% scavenger A6000, 20% scavenger Ada)
-read -r E1 E2 E3 <<< "$(python3 -c "n=$NUM_TASKS; a=max(0, int(n*0.15)-1); b=max(a, int(n*0.55)-1); c=max(b, int(n*0.80)-1); print(a, b, c)")"
+# Split array tasks across 2 pools (15% non-preemptible gamma Ampere|Ada, 85% scavenger rtxa5000)
+E1=$(python3 -c "n=$NUM_TASKS; print(max(0, int(n*0.15)-1))")
 
 submit_pool() {
     local label="$1"; shift
@@ -144,25 +140,15 @@ submit_pool() {
     echo "  Stage B [$label] (tasks ${start}-${end}, chunks ${cstart}-${cend}): Job $jid"
 }
 
-GAMMA_CONC=$(( MAX_CONC < 6 ? MAX_CONC : 6 ))
+GAMMA_CONC=$(( MAX_CONC < 8 ? MAX_CONC : 8 ))
 submit_pool "gamma" 0 "$E1" \
     --account=gamma --partition=gamma --qos=default \
     --gres=gpu:1 --constraint="Ampere|Ada" --exclude=gammagpu05 \
     --array="0-${E1}%${GAMMA_CONC}"
 
-submit_pool "a5000" $((E1 + 1)) "$E2" \
+submit_pool "a5000" $((E1 + 1)) "$LAST_TASK" \
     --account=scavenger --partition=scavenger --qos=scavenger --requeue \
     --gres=gpu:rtxa5000:1 \
-    --array="$((E1 + 1))-${E2}%${MAX_CONC}"
-
-submit_pool "a6000" $((E2 + 1)) "$E3" \
-    --account=scavenger --partition=scavenger --qos=scavenger --requeue \
-    --gres=gpu:rtxa6000:1 --exclude=tron01 \
-    --array="$((E2 + 1))-${E3}%${MAX_CONC}"
-
-submit_pool "ada" $((E3 + 1)) "$LAST_TASK" \
-    --account=scavenger --partition=scavenger --qos=scavenger --requeue \
-    --gres=gpu:1 --constraint="Ada" \
-    --array="$((E3 + 1))-${LAST_TASK}%${MAX_CONC}"
+    --array="$((E1 + 1))-${LAST_TASK}%${MAX_CONC}"
 
 echo "Monitor with: squeue -u \$USER"
