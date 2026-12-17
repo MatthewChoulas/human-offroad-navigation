@@ -127,21 +127,29 @@ def video_has_active_job(vid: str, active_prefixes: set[str]) -> bool:
     return any(vid.startswith(p) or p.startswith(vid[:4]) for p in active_prefixes)
 
 
-def prepare_local_video(vid: str, url: str, workers: int, crf: int) -> bool:
+def prepare_local_video(vid: str, url: str, workers: int, crf: int, cookies: Path | None = None) -> str:
+    """Returns 'ok', 'skip', or 'auth_blocked'."""
     if is_locally_encoded(vid):
-        return True
+        return "ok"
     vpath = Path("data/videos") / f"{vid}.mp4"
     vpath.parent.mkdir(parents=True, exist_ok=True)
     if not vpath.exists():
         log(f"[{vid}] Downloading 1080p MP4 from {url}...")
-        r = subprocess.run([
-            YTDLP, "--no-playlist",
+        cmd = [YTDLP, "--no-playlist"]
+        if cookies is not None:
+            cmd += ["--cookies", str(cookies)]
+        cmd += [
             "-f", "bestvideo[height<=1080][vcodec^=avc1][ext=mp4][protocol=https]/bestvideo[height<=1080][ext=mp4][protocol=https]/bestvideo[height<=1080][ext=mp4]/bestvideo[height<=1080]",
             "-o", str(vpath), url,
-        ])
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0 or not vpath.exists():
-            log(f"[{vid}] ERROR: yt-dlp failed; skipping video.")
-            return False
+            err = (r.stderr or r.stdout or "").strip()
+            if "Sign in to confirm" in err or "cookies" in err.lower():
+                log(f"[{vid}] AUTH BLOCKED by YouTube (refresh --cookies file): {err.splitlines()[-1] if err else ''}")
+                return "auth_blocked"
+            log(f"[{vid}] ERROR: yt-dlp failed; skipping video. {err.splitlines()[-1] if err else ''}")
+            return "skip"
 
     cdir = Path("data/chunks") / vid
     if not (cdir / "manifest.json").exists():
@@ -152,14 +160,14 @@ def prepare_local_video(vid: str, url: str, workers: int, crf: int) -> bool:
         ])
         if r.returncode != 0:
             log(f"[{vid}] ERROR: preprocess failed; skipping.")
-            return False
+            return "skip"
 
     log(f"[{vid}] Encoding {local_chunk_count(vid)} chunks (workers={workers}, crf={crf})...")
     r = subprocess.run([
         VENV_PY, "scripts/encode-chunks-parallel.py",
         str(cdir), "--workers", str(workers), "--crf", str(crf),
     ])
-    return r.returncode == 0
+    return "ok" if r.returncode == 0 else "skip"
 
 
 def nexus_video_qc_count(vid: str) -> int:
@@ -248,6 +256,7 @@ def main():
     ap.add_argument("--max-conc", type=int, default=32)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--crf", type=int, default=22)
+    ap.add_argument("--cookies", type=Path, default=None, help="Path to YouTube cookies.txt for yt-dlp")
     ap.add_argument("--prune-local-inputs", action="store_true", help="Delete local raw mp4 & clips/ after reconstruction is pulled")
     ap.add_argument("--poll-sec", type=int, default=60)
     args = ap.parse_args()
@@ -317,9 +326,12 @@ def main():
             for vid, url in remaining:
                 if vid in on_nexus or is_locally_encoded(vid):
                     continue
-                ok = prepare_local_video(vid, url, args.workers, args.crf)
-                if not ok:
+                status = prepare_local_video(vid, url, args.workers, args.crf, cookies=args.cookies)
+                if status == "skip":
                     failed.add(vid)
+                elif status == "auth_blocked":
+                    log("Pausing 120s so videos aren't skipped while YouTube cookies are refreshed...")
+                    time.sleep(120)
                 break
             continue
 
