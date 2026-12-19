@@ -321,16 +321,21 @@ def main():
             continue
 
         # 2. Pre-encode upcoming videos locally while Nexus GPUs work
+        #    Prioritize videos whose .mp4 is already on disk (e.g. relayed from laptop)
+        #    before attempting yt-dlp downloads that may be auth-blocked.
         encoded_ready = [v for v, _ in remaining if v not in on_nexus and is_locally_encoded(v)]
         if len(encoded_ready) < args.local_buffer and free_loc >= args.min_local_free_gb:
-            for vid, url in remaining:
-                if vid in on_nexus or is_locally_encoded(vid):
-                    continue
+            candidates = [
+                (vid, url) for vid, url in remaining
+                if vid not in on_nexus and not is_locally_encoded(vid)
+            ]
+            candidates.sort(key=lambda vu: 0 if (Path("data/videos") / f"{vu[0]}.mp4").exists() else 1)
+            for vid, url in candidates:
                 status = prepare_local_video(vid, url, args.workers, args.crf, cookies=args.cookies)
                 if status == "skip":
                     failed.add(vid)
                 elif status == "auth_blocked":
-                    log("Pausing 120s so videos aren't skipped while YouTube cookies are refreshed...")
+                    log("Pausing 120s so videos aren't skipped while waiting for relayed .mp4 / cookies...")
                     time.sleep(120)
                 break
             continue
